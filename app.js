@@ -719,6 +719,13 @@
   // ---------- 화면 넘김 ----------
   let cur = null, curId = null, busy = false, fromId = null;
   const hist = [];
+  // 12-05 Figma 노란 피드백 반영 층(fb.js): Figma는 그대로 두고 웹에서만 연결·화면을 덧씌움
+  const FB = window.COMMA_FB ? window.COMMA_FB({
+    S, IX, app, DW, EASE_SOFT, EASE_INOUT, typeIn,
+    show: (i, t, p) => show(i, t, p), back: () => back(), backTo: (i, t) => backTo(i, t), backSkip: (k, t) => backSkip(k, t),
+    curEl: () => cur, curId: () => curId, busy: () => busy, resetHist: () => { hist.length = 0; },
+  }) : null;
+  if (FB) FB.init();
   const VEC = { LEFT: [-1, 0], RIGHT: [1, 0], TOP: [0, -1], BOTTOM: [0, 1] };
   const REV = { LEFT: 'RIGHT', RIGHT: 'LEFT', TOP: 'BOTTOM', BOTTOM: 'TOP' };
   function reverseTr(tr) {
@@ -1009,6 +1016,7 @@
   let timers = [];
   function clearTimers() { timers.forEach(clearTimeout); timers = []; vtimers.forEach(clearTimeout); vtimers = []; }
   async function show(id, tr, push = true) {
+    if (FB) id = FB.route(id) || id;
     if (!S[id]) { console.warn('화면 없음', id); return; }
     if (busy) return;
     busy = true;
@@ -1016,6 +1024,7 @@
     const el = build(id);
     applyBindings(el, false);
     app.appendChild(el);
+    if (FB) FB.patch(id, el, curId);   // 12-05 피드백: 웹에서만 고치는 부분(fb.js)
     adaptHeight(el);
     const old = cur;
     // 새 화면을 두 장면 동안 숨긴 채 미리 그려 둠 → 전환 첫 장면이 빠지며 한 번에 크게 움직이는(튀는) 것 방지
@@ -1028,13 +1037,17 @@
     applyMotion(id, el);
     if (old && old !== el) {
       if (!(tr && (tr.type === 'SMART_ANIMATE' || tr.type === 'SCROLL_ANIMATE'))) carryVideos(old, el, false);
+      app.classList.add('tx');   // 넘기는 동안 유리 흐림 끔(style.css) — 사라지는 화면의 어두운 막을 흐림이 비춰 내비 버튼이 잠깐 어두워지던 것(12-05 피드백)
       try { await transition(old, el, tr); } catch (err) { console.warn(err); }
+      app.classList.remove('tx');
       old.remove();
       setBg(S[id].bg);
     }
     el.getAnimations({ subtree: true }).forEach(a => { try { if (a.effect && a.effect.getTiming().fill === 'both') a.cancel(); } catch (e) { /* noop */ } });
-    if (push && curId) hist.push({ id: curId, tr });
+    // 바로 전 화면으로 다시 가는 이동(시트 닫기 등)은 기록에 쌓지 않고 되돌림 → 뒤로 가기에 닫은 시트가 다시 나오지 않게
+    if (push && curId) { if (hist.length && hist[hist.length - 1].id === id) hist.pop(); else hist.push({ id: curId, tr }); }
     cur = el; curId = id; busy = false;
+    if (FB) FB.enter(id, el);
     if (DEV) { const p = new URLSearchParams(location.search); p.set('s', id); p.delete('clicks'); history.replaceState(null, '', location.pathname + '?' + p.toString()); }
     if (!STILL) (IX[id] || []).forEach(it => { if (it.trigger && it.trigger.type === 'AFTER_TIMEOUT') timers.push(setTimeout(() => run(it.actions, el), (it.trigger.timeout || 0) * 1000)); });
     visibleV(el).forEach(v => { if (v._vt) return; if (v._carried) { armVariant(v, v._remain); } else armVariant(v); });
@@ -1044,11 +1057,27 @@
     if (!h) return;
     return show(h.id, reverseTr(h.tr) || { type: 'PUSH', direction: 'RIGHT', _back: true }, false);
   }
+  // 기록에서 특정 화면까지 한 번에 돌아감(없으면 그 화면으로 뒤로 넘김)
+  function backTo(id, trO) {
+    let i = hist.length - 1;
+    while (i >= 0 && hist[i].id !== id) i--;
+    if (i < 0) return show(id, trO || { type: 'PUSH', direction: 'RIGHT', _back: true }, false);
+    const h = hist[i]; hist.length = i;
+    return show(id, trO || reverseTr(h.tr) || { type: 'PUSH', direction: 'RIGHT', _back: true }, false);
+  }
+  // 뒤로 가되 팝업·시트 화면은 건너뜀
+  function backSkip(skip, trO) {
+    let h = hist.pop();
+    while (h && skip.includes(h.id)) h = hist.pop();
+    if (!h) return;
+    return show(h.id, trO || reverseTr(h.tr) || { type: 'PUSH', direction: 'RIGHT', _back: true }, false);
+  }
 
   // ---------- 동작 실행 ----------
   async function run(actions, el) {
     for (const a of actions || []) {
       if (!a) continue;
+      if (a.type === 'WEB') { const r = await a.fn(el); if (r) return true; continue; }   // fb.js가 덧씌운 웹 전용 동작
       if (a.type === 'SET_VARIABLE') { vars[a.variableId] = evalData(a.variableValue); continue; }
       if (a.type === 'CONDITIONAL') {
         for (const b of a.conditionalBlocks || []) {
@@ -1132,7 +1161,7 @@
   app.addEventListener('pointerdown', (ev) => {
     idle();
     const click = findIx(ev.target, ['ON_CLICK', 'ON_PRESS']);
-    const drag = findIx(ev.target, ['ON_DRAG', 'DRAG']);   // REST는 끌기를 'DRAG'로 줌
+    const drag = (ev.target.closest && ev.target.closest('[data-scroll]')) ? null : findIx(ev.target, ['ON_DRAG', 'DRAG']);   // REST는 끌기를 'DRAG'로 줌. 가로로 넘기는 줄·시간 바퀴 위에서는 스크롤
     down = { x: ev.clientX, y: ev.clientY, click, drag, fired: false };
     if (click) pressIn(click.el);
   }, { passive: true });
@@ -1140,7 +1169,7 @@
     if (!down) return;
     const dx = ev.clientX - down.x, dy = ev.clientY - down.y;
     if (down.click && Math.hypot(dx, dy) > 10) { pressOut(down.click.el); down.click = null; }
-    if (down.drag && !down.fired && Math.hypot(dx, dy) > 30) { down.fired = true; if (down.click) { pressOut(down.click.el); down.click = null; } run(down.drag.it.actions, down.drag.el); }   // Figma 끌기는 방향 무관
+    if (down.drag && !down.fired && Math.hypot(dx, dy) > 30) { down.fired = true; if (down.click) { pressOut(down.click.el); down.click = null; } run(down.drag.it.actions, down.drag.el); }   // Figma 끌기는 방향 무관(가로로 넘기는 줄·시간 바퀴 위에서는 위 pointerdown에서 끌기 제외)
   }, { passive: true });
   // 사파리(WebKit)는 화면 배율이 1이 아닐 때(15 Pro 393폭) 스크롤 영역 안을 누르면 손가락이 닿자마자 pointercancel을 보냄 →
   // 그 뒤 손가락이 10px 안에서 0.8초 안에 떨어지면 누름으로 봄(실제로 스크롤한 경우는 손가락이 움직여서 제외)
@@ -1213,7 +1242,7 @@
     box.innerHTML = ORDER.map(id => `<a href="?dev=1&s=${encodeURIComponent(id)}">${S[id].name}</a>`).join('');
     document.body.appendChild(box);
   }
-  window.__proto = { show, vars, run, S, IX, figEase, updateMasks, get cur() { return curId; }, get busy() { return busy; }, get hist() { return hist.map(h => h.id || h); } };
+  window.__proto = { show, vars, run, S, IX, fb: FB, figEase, updateMasks, get cur() { return curId; }, get busy() { return busy; }, get hist() { return hist.map(h => h.id || h); } };
   if (qs.get('clicks')) {
     const list = qs.get('clicks').split(',');
     let i = 0;
