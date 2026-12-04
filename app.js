@@ -28,8 +28,8 @@
   const DEV = !!qs.get('dev');
   const NOANIM = !!qs.get('noanim');
   const STILL = !!qs.get('still');   // 개발용: 시간 지나면 이동·부품 변형을 멈춤(Figma 정지 렌더와 비교)
-  const IDLE_MS = 20000;
-  const IDLE_ON = false;   // 12-03 사용자 요청으로 꺼 둠: 20초 안 만지면 스플래시로 돌아가기. 다시 켜려면 true
+  const IDLE_MS = 60000;   // 12-04 사용자 "시간 지나면 자동으로 맨 처음으로" → 1분 안 만지면 스플래시로(20초는 12-03에 꺼 달라 했던 길이라 넉넉히)
+  const IDLE_ON = true;
   const EASE_IOS = 'cubic-bezier(.32,.72,0,1)';      // 화면 넘김(아이폰 기본 감속)
   const EASE_SOFT = 'cubic-bezier(.25,.1,.25,1)';    // 잔잔한 등장·펼침
   const EASE_INOUT = 'cubic-bezier(.45,0,.25,1)';
@@ -40,7 +40,9 @@
   // ---------- 화면 크기: 디자인 폭 421 → 기기 폭, 높이는 화면 끝까지 ----------
   let Z = 1;
   const FW = +qs.get('w') || 0, FH = +qs.get('h') || 0;   // 개발용: 기기 크기 강제
-  const STANDALONE = !!(navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches));
+  const STANDALONE = !!(navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || qs.get('sa'));
+  const root = document.documentElement;
+  if (STANDALONE) root.classList.add('sa');
   // 넓은 화면(노트북·태블릿, Claude 페이지를 컴퓨터로 볼 때): 폰 크기(421×915)로 가운데에 놓음. 폰에서는 그대로 꽉 채움
   const DH = DW * 874 / 402;
   let FR = false;
@@ -50,14 +52,20 @@
   function vh() {
     if (FH) return FH;
     if (FR) return DH * Z;
+    // 홈 화면 앱: 실제로 그려지는 영역(position:fixed인 body의 크기). 기기 높이(screen.height)는 쓰지 않음 —
+    // iOS 26.1~27은 홈 화면 앱 맨 위에 시스템 띠를 그리고 웹 화면을 그만큼 내려서(WebKit 301994, 16 Pro 62px)
+    // 기기 높이로 잡으면 아래 버튼이 띠 높이만큼 화면 밖으로 밀림(12-04 사용자 실기기)
+    if (STANDALONE) { const r = document.body.getBoundingClientRect(); return r.height || window.innerHeight; }
     const v = window.visualViewport ? window.visualViewport.height : 0;
-    let h = Math.max(window.innerHeight, document.documentElement.clientHeight, v);
-    if (STANDALONE) h = Math.max(h, screen.height);
-    return h;
+    return Math.max(window.innerHeight, document.documentElement.clientHeight, v);
   }
+  let fitKey = '';
   function fit() {
     SAFE = null;   // 회전·사파리 막대 변화 때 안전 여백 다시 잼
     FR = isFramed();
+    const key = [FR, window.innerWidth, window.innerHeight, Math.round(vh()), safeInsets().top, safeInsets().bottom].join('/');
+    if (key === fitKey) return;   // 크기가 그대로면 다시 맞추지 않음(화면 넘김 중에 다시 재지 않게)
+    fitKey = key;
     document.documentElement.classList.toggle('framed', FR);
     document.documentElement.style.setProperty('--dw', DW + 'px');
     if (FR) {
@@ -85,10 +93,42 @@
     sz.style.setProperty('--vh', (vhD() / (k * f)) + 'px');
   }
   function fitSz() { document.querySelectorAll('.sz').forEach(setSz); document.querySelectorAll('.screen').forEach(el => typeof adaptHeight === 'function' && adaptHeight(el)); }
-  fit();
+  // ---------- iOS 홈 화면 앱: 화면 아래 빈 띠 없애기(WebKit 301108, PITBOT 12-04와 같은 방식) ----------
+  // 상태 바 뒤까지 그리는 홈 화면 앱인데(안전 영역 위 > 0) 그려지는 높이가 기기 높이보다 짧으면 이 버그.
+  // 1단계 style.css: 문서를 화면 높이만큼 길게 → 2단계: 기기 높이 px로 직접 + 문서 스크롤 허용 → 3단계: 스크롤 살짝 건드려 다시 재게
+  // → 2.6초까지 안 되면 원래대로(짧은 높이에 맞춰 버튼이 가려지지 않게). 위 안전 영역이 0(시스템 띠, 301994)이면 해당 없음:
+  // 띠는 iOS가 그려서 웹에서 못 없앰 → 띠 아래 높이에 맞추고 디자인 속 시계 자리(54)를 잘라 냄(adaptHeight)
+  let TALL = 'off';                     // off(해당 없음) · try(짧음, 고치는 중) · ok(화면 전체) · fail(안 됨 → 원래대로)
+  const devH = () => (window.innerWidth < window.innerHeight ? screen.height : screen.width);
+  function tallState() {
+    if (!STANDALONE || FW || FR || TALL === 'fail') return TALL;
+    SAFE = null;
+    const h = vh(), s = safeInsets().top <= 0 ? 'off' : h >= devH() - 2 ? 'ok' : 'try';
+    TALL = s;
+    return TALL;
+  }
+  let nudging = false;
+  function tallStep(stage) {
+    fit();
+    if (tallState() !== 'try') return;
+    if (stage === 2) { root.style.minHeight = devH() + 'px'; root.classList.add('sa-open'); }
+    if (stage === 3) { nudging = true; window.scrollTo(0, 1); requestAnimationFrame(() => { window.scrollTo(0, 0); nudging = false; }); }
+    if (stage === 4) {
+      TALL = 'fail';
+      root.style.minHeight = ''; root.classList.remove('sa-open'); root.classList.add('sa-off');
+      window.scrollTo(0, 0); fitKey = ''; fit();
+    }
+  }
+  fit(); tallState();
+  if (STANDALONE) {
+    [[500, 2], [1300, 3], [2600, 4], [4000, 0]].forEach(([t, st]) => setTimeout(() => tallStep(st), t));
+    // 문서가 1px이라도 남으면 스크롤되지 않게 늘 맨 위로
+    window.addEventListener('scroll', () => { if (!nudging && (window.scrollX || window.scrollY)) window.scrollTo(0, 0); }, { passive: true });
+  }
   window.addEventListener('resize', fit);
   window.addEventListener('orientationchange', () => setTimeout(fit, 300));
   if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
+  if (window.ResizeObserver) new ResizeObserver(() => fit()).observe(document.body);
   const zr = () => (app.getBoundingClientRect().width / DW) || Z || 1;   // 실제로 보이는 배율
   const skOf = el => { const sc = el && el.closest && el.closest('.screen'); return (sc && +sc.dataset.sk) || 1; };
   // 그 요소가 든 화면의 '사각형 단위 → 디자인 단위' 배율. 엔진마다 zoom 안 요소의 getBoundingClientRect 단위가 다름
@@ -345,8 +385,10 @@
     // 0) 위·아래 되찾을 자리
     const browser = !STANDALONE && !FR;
     const ins = safeInsets(), pxU = (Z || 1) * (+body.dataset.k || 1);
-    const Ts = browser ? 54 * u - ins.top / pxU : 0;      // +면 위로 당길 수 있음, −면 사파리 막대가 덮으니 내려야 함
-    const Bs = browser ? 34 * u - ins.bottom / pxU : 0;
+    // 홈 화면 앱인데 위 안전 영역이 0 = iOS가 위에 시스템 띠를 그리고 웹 화면을 그 아래에서 시작(WebKit 301994) → 디자인 속 시계 자리는 빈칸이라 되찾음
+    const strip = STANDALONE && !FR && ins.top < 1;
+    const Ts = browser || strip ? 54 * u - ins.top / pxU : 0;      // +면 위로 당길 수 있음, −면 사파리 막대가 덮으니 내려야 함
+    const Bs = browser ? 34 * u - ins.bottom / pxU : (!FR && ins.bottom / pxU > 34 * u + 8 ? 34 * u - ins.bottom / pxU : 0);   // 홈 화면 앱: 홈 바보다 크게 덮일 때만 올림
     const c1 = Ts > 0 ? Math.min(Ts, Math.max(0, D)) : Ts;
     const bAdj = Bs > 0 ? Math.min(Bs, Math.max(0, D - Math.max(0, c1))) : Bs;
     // 고정 층의 아래 붙은 요소(하단 탭·하단 버튼): 되찾은 아래 자리만큼 내림(사파리 막대가 덮으면 그만큼 올림)
@@ -1121,17 +1163,27 @@
   document.addEventListener('contextmenu', e => e.preventDefault());
   document.addEventListener('touchmove', e => { if ((down && down.drag) || !e.target.closest || !e.target.closest('.scroller:not(.noscroll), [data-scroll]')) e.preventDefault(); }, { passive: false });   // 끌기 대상 위에선 스크롤 대신 끌기
 
-  // ---------- 20초 안 만지면 처음(스플래시)으로 ----------
+  // ---------- 1분 안 만지면 처음(스플래시)으로 ----------
+  // 스플래시에서 저절로 넘어가는 화면(스플래시 → 01 → 02)에 있으면 이미 처음이라 그대로 둠(같은 화면이 1분마다 다시 시작되지 않게)
+  const START = new Set();
+  for (let id = FIRST; id && !START.has(id) && S[id];) {
+    START.add(id);
+    const it = (IX[id] || []).find(i => i.trigger && i.trigger.type === 'AFTER_TIMEOUT' && i.actions && i.actions[0] && i.actions[0].navigation === 'NAVIGATE');
+    id = it && it.actions[0].destinationId;
+  }
   let idleT = null;
   function idle() {
     clearTimeout(idleT);
-    if (DEV || !IDLE_ON) return;
+    if ((DEV && !qs.get('idle')) || !IDLE_ON) return;
+    const ms = +qs.get('idle') || IDLE_MS;   // 개발용: ?idle=<ms>
     idleT = setTimeout(async () => {
-      if (curId !== FIRST && !busy) { resetVars(); await show(FIRST, { type: 'DISSOLVE', ms: 500, ease: EASE_INOUT }, false); hist.length = 0; }
+      if (busy) { idleT = setTimeout(idle, 1000); return; }
+      if (!START.has(curId)) { resetVars(); await show(FIRST, { type: 'DISSOLVE', ms: 500, ease: EASE_INOUT }, false); hist.length = 0; }
       idle();
-    }, IDLE_MS);
+    }, ms);
   }
   idle();
+  document.addEventListener('touchstart', idle, { passive: true, capture: true });   // 스크롤만 해도 보는 중
 
   // ---------- 이미지·영상 미리 불러오기 ----------
   function preload() {

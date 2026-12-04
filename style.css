@@ -13,6 +13,14 @@ html, body {
   font-family: 'Pretendard', -apple-system, sans-serif;
 }
 body { position: fixed; inset: 0; }
+/* iOS 26~27 홈 화면 앱 버그(WebKit 301108): 상태 바 뒤까지 그리는 앱(black-translucent)은 문서가 화면보다 짧으면
+   화면 높이를 상태 바만큼 덜 주고 그 아래 띠는 그리지 않음 → 문서를 화면 높이만큼 길게(frappe-ui #1289, collie #355).
+   100lvh 상한: 상태 바가 불투명한 앱에서 스크롤이 생기지 않게. app.js가 실제 높이를 재서 → html.sa-open → 안 되면 html.sa-off(PITBOT 12-04와 같음) */
+@media (display-mode: standalone) {
+  html:not(.sa-off) { height: auto; min-height: min(100lvh, calc(100% + env(safe-area-inset-top, 0px))); }
+}
+html.sa:not(.sa-off) { height: auto; min-height: min(100lvh, calc(100% + env(safe-area-inset-top, 0px))); }
+html.sa-open, html.sa-open body { overflow: visible; }
 #app { position: absolute; left: 0; top: 0; width: var(--dw); height: var(--vh); overflow: hidden; background: #F7F7FB; }
 .screen { position: absolute; left: 0; top: 0; width: var(--dw); height: var(--vh); overflow: hidden; }
 .sz { position: absolute; left: 0; top: 0; height: var(--vh); overflow: hidden; }
