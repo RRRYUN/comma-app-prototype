@@ -1,0 +1,39 @@
+@font-face {
+  font-family: 'Pretendard';
+  src: url('assets/fonts/PretendardVariable.woff2') format('woff2-variations');
+  font-weight: 45 920;
+  font-display: block;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+html, body {
+  height: 100%; overflow: hidden; background: #F7F7FB;
+  overscroll-behavior: none; touch-action: manipulation;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  -webkit-text-size-adjust: 100%;
+  font-family: 'Pretendard', -apple-system, sans-serif;
+}
+body { position: fixed; inset: 0; }
+#app { position: absolute; left: 0; top: 0; width: var(--dw); height: var(--vh); overflow: hidden; background: #F7F7FB; }
+.screen { position: absolute; left: 0; top: 0; width: var(--dw); height: var(--vh); overflow: hidden; }
+.sz { position: absolute; left: 0; top: 0; height: var(--vh); overflow: hidden; }
+.scroller { position: absolute; inset: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.scroller.noscroll { overflow: hidden; }
+.fixed { position: absolute; inset: 0; pointer-events: none; }
+.fixed > * { pointer-events: auto; }
+[hidden] { display: none !important; }
+[data-scroll] { scrollbar-width: none; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+::-webkit-scrollbar { display: none; width: 0; height: 0; }
+img, svg { -webkit-user-drag: none; }
+.hit { cursor: pointer; }
+[data-gslot] > * { opacity: .75; }
+video.fv { display: block; background: transparent; }
+/* 개발용: ?hot=1 이면 누르는 곳 표시 */
+.showhot .hit { outline: 2px solid rgba(255,107,18,.7) !important; outline-offset: -2px !important; }
+#devlist { position: fixed; z-index: 99; right: 4px; top: 4px; max-height: 90vh; overflow: auto; background: rgba(0,0,0,.75); color: #fff; font: 11px/1.5 -apple-system; padding: 6px 8px; border-radius: 8px; }
+#devlist a { color: #fff; display: block; text-decoration: none; }
+/* 넓은 화면(컴퓨터로 볼 때): 폰 크기로 가운데, 바깥은 테마에 맞춘 무채색 */
+:root { --sur: #E9E9ED; --ring: rgba(0,0,0,.08); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --sur: #141416; --ring: rgba(255,255,255,.12); } }
+:root[data-theme="dark"] { --sur: #141416; --ring: rgba(255,255,255,.12); }
+html.framed, html.framed body { background: var(--sur) !important; }
+html.framed #app { border-radius: 58px; box-shadow: 0 0 0 1px var(--ring); }
