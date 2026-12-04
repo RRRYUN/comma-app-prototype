@@ -18,6 +18,8 @@
   const EXTRA = [
     // 06 '회복 활동 살펴보기'(btn_Delete) → 07 홈 · 오늘 (조금 지침) — 온라인전시 ① 적응형 홈 영상(승인본 v11) 흐름 그대로
     { id: '6021:18761', to: '6021:18776', tr: { type: 'OUT_IN', ms: 280 } },
+    // 02 '오늘 기분' 가운데 빛 알약(Figma 연결 없음) → 03 대답과 공감 — 키보드·마이크 버튼과 같은 전환(12-04 사용자: 다음으로 안 넘어감)
+    { id: '6021:18581', to: '6021:18597', tr: { type: 'SMART_ANIMATE', easing: { type: 'EASE_IN_AND_OUT' }, duration: 0.5 } },
   ];
   EXTRA.forEach(x => { if (S[x.to]) IX[x.id] = [{ trigger: { type: 'ON_CLICK' }, actions: [{ type: 'NODE', navigation: 'NAVIGATE', destinationId: x.to, transition: x.tr }] }]; });
   const DW = window.DW || 402;
@@ -488,6 +490,12 @@
       const docks = top.filter(i => !full(i) && (i.b >= H0 - 2 || i.t >= H0 - 1));
       top.forEach(i => { if (full(i)) return; const onDock = docks.some(d => d === i || (i.k > d.k && i.t >= d.t - 1 && i.b <= d.b + 1)); move(i, onDock ? dockShiftBase : D / 2); });
     } else solve(items, true);
+    // 같은 부품의 숨은 단계(변형)도 지금 보이는 단계와 똑같이 움직임 — 안 그러면 다음 단계로 바뀔 때 엉뚱한 자리로 감(12-04: 입력 빛이 흰 상자 뒤로 숨음)
+    items.forEach(i => {
+      const vs = i.n.dataset.vset; if (!vs || !i.n.hidden) return;
+      const vis = items.find(j => j !== i && j.n.dataset.vset === vs && !j.n.hidden && j.n.parentElement === i.n.parentElement);
+      if (vis) shift.set(i, shift.get(vis) || 0);
+    });
     shift.forEach((d, i) => { if (Math.abs(d) > 0.01) set(i.n, 'top', (i.top0 - d) + 'px'); });
     items.forEach(i => { if (!i.sq) return; set(i.n, 'transformOrigin', `0 ${i.sq.oy}px`); set(i.n, 'transform', `scaleY(${i.sq.f})`); });   // 지도 그림 세로로 살짝
     // 4) 큰 그림: 덩어리 위 가운데를 기준으로 같은 비율로(기존 회전 등은 그대로 뒤에 붙임)
@@ -540,6 +548,24 @@
     return p.reverse().join('/');
   }
   const STYLE_KEYS = ['left', 'top', 'width', 'height', 'transform', 'borderRadius'];
+  // 선형 그라데이션은 CSS 애니메이션이 이어 주지 않음(중간에 뚝 바뀜) → 같은 진행도로 각도·색·위치를 장면마다 보간(Figma 스마트 애니메이트처럼)
+  function parseGrad(s) {
+    const m = /linear-gradient\(\s*(-?[\d.]+)deg/.exec(s || ''); if (!m) return null;
+    const st = [...s.matchAll(/rgba?\(([^)]*)\)\s+(-?[\d.]+)%/g)].map(x => { const c = x[1].split(/[\s,\/]+/).filter(Boolean).map(Number); if (c.length < 4) c[3] = 1; return [c[0], c[1], c[2], c[3], +x[2]]; });
+    return st.length ? { a: +m[1], st } : null;
+  }
+  function gradTween(n, fromBg, drv) {
+    const A = parseGrad(fromBg), fin = n.style.backgroundImage, B = parseGrad(fin);
+    if (!A || !B || A.st.length !== B.st.length) return;
+    const L = (x, y, p) => x + (y - x) * p;
+    const tick = () => {
+      if (!n.isConnected || drv.playState === 'finished' || drv.playState === 'idle') { n.style.backgroundImage = fin; return; }
+      const p = drv.effect.getComputedTiming().progress;
+      if (p != null) n.style.backgroundImage = `linear-gradient(${L(A.a, B.a, p).toFixed(2)}deg, ${A.st.map((s, i) => { const t = B.st[i]; return `rgba(${[0, 1, 2].map(j => Math.round(L(s[j], t[j], p))).join(',')},${L(s[3], t[3], p).toFixed(3)}) ${L(s[4], t[4], p).toFixed(2)}%`; }).join(', ')})`;
+      requestAnimationFrame(tick);
+    };
+    tick();
+  }
   // 같은 이름 요소를 이전 변형 자리·모양에서 새 변형 자리·모양으로(절대 위치 요소는 위치·크기·회전을 그대로 보간 → 안쪽 글자가 찌그러지지 않음)
   function vSwap(oldV, newV, tr, elapsed) {
     const dur = msOf(tr, .3), ease = figEase(tr && tr.easing, dur / 1000);
@@ -547,7 +573,8 @@
     const oldMap = new Map();
     oldV.querySelectorAll('[data-n]').forEach(n => { if (!n.getClientRects().length && n.style.visibility !== 'hidden') return; const key = relPath(n, oldV); if (!oldMap.has(key)) oldMap.set(key, n); });
     const snap = new Map();
-    oldMap.forEach((n, key) => snap.set(key, { st: Object.fromEntries(STYLE_KEYS.map(p => [p, n.style[p]])), abs: n.style.position === 'absolute', op: getComputedStyle(n).opacity, r: n.getBoundingClientRect() }));
+    oldMap.forEach((n, key) => snap.set(key, { st: Object.fromEntries(STYLE_KEYS.map(p => [p, n.style[p]])), abs: n.style.position === 'absolute', op: getComputedStyle(n).opacity, r: n.getBoundingClientRect(), pr: n.parentElement && n.parentElement.getBoundingClientRect(), bg: n.style.backgroundImage }));
+    const vOp = +getComputedStyle(oldV).opacity;
     oldV.hidden = true; newV.hidden = false;
     carryVideos(oldV, newV, true);
     newV._vshown = performance.now() - (elapsed || 0) + dur;
@@ -555,22 +582,47 @@
     const anims = [];
     if (!NOANIM && (!tr || tr.type === 'SMART_ANIMATE' || tr.type === 'SCROLL_ANIMATE') && dur > 20) {
       const skip = new Set();
+      // 부품 전체 진하기(입력 빛 마지막 단계 = 0)도 이어서 — 안 하면 빛이 한 번에 꺼졌다가 갑자기 다시 켜짐
+      const nOp = +getComputedStyle(newV).opacity;
+      if (Math.abs(vOp - nOp) > .005) anims.push(newV.animate([{ opacity: vOp }, { opacity: nOp }], { duration: dur, easing: ease }));
       newV.querySelectorAll('[data-n]').forEach(n => {
         for (let p = n.parentElement; p && p !== newV; p = p.parentElement) if (skip.has(p)) return;
         const o = snap.get(relPath(n, newV));
         const no = getComputedStyle(n).opacity;
         if (!o) { anims.push(n.animate([{ opacity: 0 }, { opacity: no }], { duration: dur, easing: ease })); return; }
+        let drv = null;
         if (o.abs && n.style.position === 'absolute') {
           const from = {}, to = {};
           STYLE_KEYS.forEach(p => { if (o.st[p] !== n.style[p] && (o.st[p] || n.style[p])) { from[p] = o.st[p] || (p === 'transform' ? 'none' : '0px'); to[p] = n.style[p] || (p === 'transform' ? 'none' : '0px'); } });
           if (Math.abs(o.op - no) > .005) { from.opacity = o.op; to.opacity = no; }
-          if (Object.keys(from).length) anims.push(n.animate([from, to], { duration: dur, easing: ease }));
+          if (Object.keys(from).length) anims.push(drv = n.animate([from, to], { duration: dur, easing: ease }));
         } else {
           const b = n.getBoundingClientRect(), a = o.r;
           const dx = (a.left - b.left) / k, dy = (a.top - b.top) / k, sx = b.width ? a.width / b.width : 1, sy = b.height ? a.height / b.height : 1;
-          if (Math.abs(dx) < .3 && Math.abs(dy) < .3 && Math.abs(sx - 1) < .005 && Math.abs(sy - 1) < .005 && Math.abs(o.op - no) < .005) return;
-          skip.add(n);
-          anims.push(n.animate([{ translate: `${dx}px ${dy}px`, scale: `${sx} ${sy}`, transformOrigin: '0 0', opacity: o.op }, { translate: '0 0', scale: '1 1', transformOrigin: '0 0', opacity: no }], { duration: dur, easing: ease }));
+          const sized = Math.abs(sx - 1) >= .005 || Math.abs(sy - 1) >= .005;
+          if (Math.abs(dx) >= .3 || Math.abs(dy) >= .3 || sized || Math.abs(o.op - no) >= .005) {
+            skip.add(n);
+            const par = n.parentElement;
+            if (sized && o.pr && par && par !== newV.parentElement && par.children.length === 1 && getComputedStyle(par).position !== 'static') {
+              // 칸에 혼자 든 요소(입력 빛 덩어리 등)는 늘이지 않고 실제 자리·크기를 이어서 — 흐림·둥근 모서리가 찌그러지지 않게(① 적응형 홈 영상과 같은 방식)
+              const pr = par.getBoundingClientRect();
+              const box = (r, q) => ({ left: (r.left - q.left) / k + 'px', top: (r.top - q.top) / k + 'px', width: r.width / k + 'px', height: r.height / k + 'px' });
+              const A = box(a, o.pr), B = box(b, pr), keep = n.style.cssText;
+              Object.assign(n.style, { position: 'absolute', margin: '0' }, B);
+              // 투명도는 실제로 바뀔 때만 — 흐림(filter) 요소에 투명도·배율 애니메이션이 걸리면 사파리가 따로 합성하며 흐림을 빼고 그림
+              const opk = Math.abs(o.op - no) > .005 ? [{ opacity: o.op }, { opacity: no }] : [{}, {}];
+              drv = n.animate([Object.assign(opk[0], A), Object.assign(opk[1], B)], { duration: dur, easing: ease });
+              const back = () => { if (n.style.position === 'absolute') n.style.cssText = keep; };
+              drv.finished.then(back, back);
+            } else {
+              drv = n.animate([{ translate: `${dx}px ${dy}px`, scale: `${sx} ${sy}`, transformOrigin: '0 0', opacity: o.op }, { translate: '0 0', scale: '1 1', transformOrigin: '0 0', opacity: no }], { duration: dur, easing: ease });
+            }
+            anims.push(drv);
+          }
+        }
+        if (o.bg !== n.style.backgroundImage && parseGrad(o.bg)) {
+          if (!drv) anims.push(drv = n.animate([{}, {}], { duration: dur, easing: ease }));
+          gradTween(n, o.bg, drv);
         }
       });
       if (elapsed) anims.forEach(a => { a.currentTime = Math.min(elapsed, dur); });
@@ -1044,12 +1096,26 @@
     if (down.click && Math.hypot(dx, dy) > 10) { pressOut(down.click.el); down.click = null; }
     if (down.drag && !down.fired && Math.hypot(dx, dy) > 30) { down.fired = true; if (down.click) { pressOut(down.click.el); down.click = null; } run(down.drag.it.actions, down.drag.el); }   // Figma 끌기는 방향 무관
   }, { passive: true });
-  app.addEventListener('pointerup', () => {
-    if (!down) return;
-    const d = down; down = null;
+  // 사파리(WebKit)는 화면 배율이 1이 아닐 때(15 Pro 393폭) 스크롤 영역 안을 누르면 손가락이 닿자마자 pointercancel을 보냄 →
+  // 그 뒤 손가락이 10px 안에서 0.8초 안에 떨어지면 누름으로 봄(실제로 스크롤한 경우는 손가락이 움직여서 제외)
+  let canc = null;
+  const tapAfterCancel = (x, y) => {
+    const c = canc; canc = null;
+    if (!c || busy || performance.now() - c.t > 800 || Math.hypot(x - c.x, y - c.y) > 10) return;
+    run(c.click.it.actions, c.click.el);
+  };
+  app.addEventListener('pointerdown', () => { canc = null; }, { passive: true, capture: true });
+  app.addEventListener('pointerup', (ev) => {
+    if (!down) { if (canc) tapAfterCancel(ev.clientX, ev.clientY); return; }
+    const d = down; down = null; canc = null;
     if (d.click) { pressOut(d.click.el); if (!busy) run(d.click.it.actions, d.click.el); }
   });
-  app.addEventListener('pointercancel', () => { if (down && down.click) pressOut(down.click.el); down = null; });
+  app.addEventListener('pointercancel', () => {
+    if (down && down.click) { pressOut(down.click.el); if (!down.fired) canc = { click: down.click, x: down.x, y: down.y, t: performance.now() }; }
+    down = null;
+  });
+  document.addEventListener('touchmove', e => { const t = e.touches && e.touches[0]; if (canc && t && Math.hypot(t.clientX - canc.x, t.clientY - canc.y) > 10) canc = null; }, { passive: true });
+  document.addEventListener('touchend', e => { const t = e.changedTouches && e.changedTouches[0]; if (canc && t) tapAfterCancel(t.clientX, t.clientY); }, { passive: true });
   document.addEventListener('gesturestart', e => e.preventDefault());
   document.addEventListener('dblclick', e => e.preventDefault());
   document.addEventListener('contextmenu', e => e.preventDefault());
@@ -1083,15 +1149,7 @@
 
   // ---------- 개발용 ----------
   if (qs.get('hot')) document.body.classList.add('showhot');
-  // 진단: ?diag=1 — 아이폰에서 실제 화면 높이·안전 여백·배율을 왼쪽 위에 표시(문제 있을 때 캡처해서 보내 주면 바로 맞춤)
-  if (qs.get('diag')) {
-    const d = document.createElement('div');
-    d.style.cssText = 'position:fixed;z-index:999;left:6px;top:6px;padding:6px 8px;border-radius:8px;background:rgba(0,0,0,.72);color:#fff;font:11px/1.45 -apple-system,monospace;pointer-events:none;white-space:pre';
-    document.body.appendChild(d);
-    const upd = () => { const ins = safeInsets(), sc = document.querySelector('.screen'), sz = sc && sc.querySelector('.sz');
-      d.textContent = `inner ${innerWidth}×${innerHeight}  vv ${window.visualViewport ? Math.round(visualViewport.height) : '-'}\nscreen ${screen.width}×${screen.height}  dpr ${devicePixelRatio}\nsafe top ${ins.top} bottom ${ins.bottom}\nstandalone ${STANDALONE}  zoom ${(+Z).toFixed(3)}  f ${sz ? (+sz.dataset.f || 1).toFixed(3) : '-'}\n${sc ? S[sc.dataset.sid].name : ''}`; };
-    setInterval(upd, 500); upd();
-  }
+  // (12-04 사용자 요청으로 진단 창 ?diag=1 은 없앰 — 실기기 값은 받아 둠: 15 Pro 사파리 inner 393×695, safe 0/0)
   if (qs.get('list')) {
     const box = document.createElement('div'); box.id = 'devlist';
     box.innerHTML = ORDER.map(id => `<a href="?dev=1&s=${encodeURIComponent(id)}">${S[id].name}</a>`).join('');
