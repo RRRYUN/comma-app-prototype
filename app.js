@@ -28,12 +28,16 @@
   const DEV = !!qs.get('dev');
   const NOANIM = !!qs.get('noanim');
   const STILL = !!qs.get('still');   // 개발용: 시간 지나면 이동·부품 변형을 멈춤(Figma 정지 렌더와 비교)
-  const IDLE_MS = 60000;   // 12-04 사용자 "시간 지나면 자동으로 맨 처음으로" → 1분 안 만지면 스플래시로(20초는 12-03에 꺼 달라 했던 길이라 넉넉히)
-  const IDLE_ON = true;
+  const IDLE_MS = 60000;   // 1분 안 만지면 스플래시 → 07 홈으로
+  const IDLE_ON = false;   // 12-05 사용자 "홈화면으로 돌아가는 기능 꺼줘"로 다시 끔(12-03 끔 → 12-04 켬 → 12-05 끔). 켜려면 true
   const EASE_IOS = 'cubic-bezier(.32,.72,0,1)';      // 화면 넘김(아이폰 기본 감속)
   const EASE_SOFT = 'cubic-bezier(.25,.1,.25,1)';    // 잔잔한 등장·펼침
   const EASE_INOUT = 'cubic-bezier(.45,0,.25,1)';
   const FIRST = ORDER.find(id => /스플래시/.test(S[id].name)) || ORDER[0];
+  // 12-04 사용자: "스플래시 화면 이후 여기서 시작" → 스플래시 다음은 바로 07 홈 · 오늘 (조금 지침)(랜딩 01~06 건너뜀).
+  // Figma(스플래시 1.5초 → 01 랜딩, 디졸브 0.4초)는 그대로 두고 여기서 도착지만 바꿈
+  const AFTER_SPLASH = '6021:18776';
+  if (S[AFTER_SPLASH]) (IX[FIRST] || []).forEach(it => { if (it.trigger && it.trigger.type === 'AFTER_TIMEOUT') (it.actions || []).forEach(a => { if (a && a.navigation === 'NAVIGATE') a.destinationId = AFTER_SPLASH; }); });
   const nameOf = id => (S[id] && S[id].name) || '';
 
   let SAFE = null;   // env(safe-area-inset-*) 잰 값(adaptHeight)
@@ -960,8 +964,8 @@
   }
   const homeIn = (el) => {
     settleLogo(el);
-    if (!/^0[1-6] /.test(nameOf(fromId))) return;
-    const B = 220;   // 랜딩 화면이 사라진 뒤(OUT_IN 280ms)부터
+    if (!/^0[1-6] /.test(nameOf(fromId)) && fromId !== FIRST) return;   // 랜딩 결과·스플래시에서 올 때
+    const B = 220;   // 앞 화면이 사라진 뒤(랜딩 OUT_IN 280ms · 스플래시 디졸브 400ms)부터
     const step = [
       [['오늘의 한 문장'], 120, 10],
       [[(e => e.dataset.n !== '오늘의 한 문장' && isText(e))], 170, 10],
@@ -1164,7 +1168,7 @@
   document.addEventListener('touchmove', e => { if ((down && down.drag) || !e.target.closest || !e.target.closest('.scroller:not(.noscroll), [data-scroll]')) e.preventDefault(); }, { passive: false });   // 끌기 대상 위에선 스크롤 대신 끌기
 
   // ---------- 1분 안 만지면 처음(스플래시)으로 ----------
-  // 스플래시에서 저절로 넘어가는 화면(스플래시 → 01 → 02)에 있으면 이미 처음이라 그대로 둠(같은 화면이 1분마다 다시 시작되지 않게)
+  // 스플래시에서 저절로 넘어가는 화면(스플래시 → 07 홈)에 있으면 이미 처음이라 그대로 둠(같은 화면이 1분마다 다시 시작되지 않게)
   const START = new Set();
   for (let id = FIRST; id && !START.has(id) && S[id];) {
     START.add(id);
@@ -1178,7 +1182,9 @@
     const ms = +qs.get('idle') || IDLE_MS;   // 개발용: ?idle=<ms>
     idleT = setTimeout(async () => {
       if (busy) { idleT = setTimeout(idle, 1000); return; }
-      if (!START.has(curId)) { resetVars(); await show(FIRST, { type: 'DISSOLVE', ms: 500, ease: EASE_INOUT }, false); hist.length = 0; }
+      // 처음 화면(스플래시·07 홈)이라도 스크롤했거나 카드 줄을 넘겼으면 처음부터 다시
+      const moved = cur && [...cur.querySelectorAll('.scroller, [data-scroll]')].some(e => e.scrollTop > 2 || e.scrollLeft > 2);
+      if (!START.has(curId) || moved) { resetVars(); await show(FIRST, { type: 'DISSOLVE', ms: 500, ease: EASE_INOUT }, false); hist.length = 0; }
       idle();
     }, ms);
   }
